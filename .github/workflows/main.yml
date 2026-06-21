@@ -1,0 +1,267 @@
+name: Build Unsigned iOS AAA 3D Game (Godot 4.3)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch: # গিটহাবের 'Run workflow' বাটনে ক্লিক করেও চালানো যাবে
+
+jobs:
+  build-ios-unsigned:
+    runs-on: macos-14 # Apple Silicon (M1/M2/M3) রানার, অনেক ফাস্ট!
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.3 & iOS Export Templates
+        run: |
+          echo "=== Godot Engine ডাউনলোড হচ্ছে ==="
+          curl -L -o godot.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_macos.universal.zip
+          unzip godot.zip
+          sudo mv Godot.app /Applications/
+          
+          echo "=== iOS Export Templates ডাউনলোড হচ্ছে ==="
+          curl -L -o templates.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          unzip templates.zip
+          
+          # Godot এর নির্দিষ্ট ফোল্ডারে টেমপ্লেট বসানো
+          mkdir -p ~/Library/Application\ Support/Godot/export_templates/4.3.stable
+          mv templates/* ~/Library/Application\ Support/Godot/export_templates/4.3.stable/
+
+      - name: Procedurally Generate 3D Game Project
+        run: |
+          mkdir -p game_project
+          cd game_project
+
+          # 1. Project Configuration File
+          cat << 'EOF' > project.godot
+          ; Engine configuration file.
+          config_version=5
+
+          [application]
+          config/name="AI_AAA_ThirdPerson"
+          run/main_scene="res://main.tscn"
+          config/features=PackedStringArray("4.3", "Mobile")
+
+          [display]
+          window/stretch/mode="canvas_items"
+          window/stretch/aspect="expand"
+          window/handheld/orientation=1
+
+          [rendering]
+          renderer/rendering_method="mobile"
+          EOF
+
+          # 2. Main Scene (XML-like Godot structure)
+          cat << 'EOF' > main.tscn
+          [gd_scene load_steps=2 format=3]
+          [ext_resource type="Script" path="res://main.gd" id="1_main"]
+          [node name="Main" type="Node"]
+          script = ExtResource("1_main")
+          EOF
+
+          # 3. Main Master Script (Dynamic World Generator)
+          cat << 'EOF' > main.gd
+          extends Node
+
+          func _ready():
+              # ক. আকাশ ও আলো তৈরি
+              var env = Environment.new()
+              env.background_mode = Environment.BG_COLOR
+              env.background_color = Color(0.15, 0.45, 0.75) # সুন্দর নীল আকাশ
+              var world_env = WorldEnvironment.new()
+              world_env.environment = env
+              add_child(world_env)
+
+              var sun = DirectionalLight3D.new()
+              sun.rotation_degrees = Vector3(-45, 45, 0)
+              sun.shadow_enabled = true
+              add_child(sun)
+
+              # খ. খেলার মাঠ (সবুজ রঙের গ্রাউন্ড)
+              var ground = CSGBox3D.new()
+              ground.size = Vector3(60, 1, 60)
+              ground.position = Vector3(0, -0.5, 0)
+              ground.use_collision = true
+              var ground_mat = StandardMaterial3D.new()
+              ground_mat.albedo_color = Color(0.2, 0.5, 0.2)
+              ground.material = ground_mat
+              add_child(ground)
+
+              # গ. কিছু থ্রিডি অবস্টাকল (লাল পিলার)
+              for i in range(8):
+                  var pillar = CSGBox3D.new()
+                  pillar.size = Vector3(2, 6, 2)
+                  pillar.position = Vector3(randf_range(-20, 20), 3, randf_range(-20, 20))
+                  pillar.use_collision = true
+                  var p_mat = StandardMaterial3D.new()
+                  p_mat.albedo_color = Color(0.8, 0.2, 0.2)
+                  pillar.material = p_mat
+                  add_child(pillar)
+
+              # ঘ. আমাদের প্লেয়ার ক্যারেক্টারকে স্পন করানো
+              var player = load("res://player.gd").new()
+              player.position = Vector3(0, 2, 0)
+              add_child(player)
+
+              # ঙ. মোবাইলের স্ক্রিনের জন্য টাচ কন্ট্রোল UI তৈরি
+              setup_mobile_controls(player)
+
+          func setup_mobile_controls(player_ref):
+              var ui = CanvasLayer.new()
+              add_child(ui)
+
+              # বাম পাশের D-Pad (মুভমেন্ট)
+              var dpad = Control.new()
+              dpad.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+              dpad.position = Vector2(40, -260)
+              ui.add_child(dpad)
+
+              var btn_fwd = make_btn("▲", Vector2(80, 0), player_ref, "fwd")
+              var btn_bck = make_btn("▼", Vector2(80, 160), player_ref, "bck")
+              var btn_lft = make_btn("◄", Vector2(0, 80), player_ref, "lft")
+              var btn_rgt = make_btn("►", Vector2(160, 80), player_ref, "rgt")
+              dpad.add_child(btn_fwd); dpad.add_child(btn_bck); dpad.add_child(btn_lft); dpad.add_child(btn_rgt)
+
+              # ডান পাশের Jump বাটন
+              var jump_box = Control.new()
+              jump_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+              ui.add_child(jump_box)
+              
+              var btn_jmp = Button.new()
+              btn_jmp.text = "JUMP"
+              btn_jmp.position = Vector2(-180, -180)
+              btn_jmp.size = Vector2(120, 120)
+              btn_jmp.button_down.connect(func(): player_ref.do_jump = true)
+              jump_box.add_child(btn_jmp)
+
+          func make_btn(txt, pos, pref, action) -> Button:
+              var b = Button.new()
+              b.text = txt
+              b.position = pos
+              b.size = Vector2(75, 75)
+              if action == "fwd":
+                  b.button_down.connect(func(): pref.move_dir.y = -1); b.button_up.connect(func(): pref.move_dir.y = 0)
+              elif action == "bck":
+                  b.button_down.connect(func(): pref.move_dir.y = 1); b.button_up.connect(func(): pref.move_dir.y = 0)
+              elif action == "lft":
+                  b.button_down.connect(func(): pref.move_dir.x = -1); b.button_up.connect(func(): pref.move_dir.x = 0)
+              elif action == "rgt":
+                  b.button_down.connect(func(): pref.move_dir.x = 1); b.button_up.connect(func(): pref.move_dir.x = 0)
+              return b
+          EOF
+
+          # 4. Player Physics & 3D Camera Script
+          cat << 'EOF' > player.gd
+          extends CharacterBody3D
+
+          var speed = 7.5
+          var jump_velocity = 9.0
+          var gravity = 22.0
+
+          var mesh: MeshInstance3D
+          var move_dir := Vector2.ZERO
+          var do_jump := false
+
+          func _enter_tree():
+              var col = CollisionShape3D.new()
+              col.shape = CapsuleShape3D.new()
+              add_child(col)
+
+              mesh = MeshInstance3D.new()
+              mesh.mesh = CapsuleMesh.new()
+              var mat = StandardMaterial3D.new()
+              mat.albedo_color = Color(1.0, 0.5, 0.0) # কমলা রঙের প্লেয়ার
+              mesh.material_override = mat
+              add_child(mesh)
+
+              # প্লেয়ারের সামনে একটি কালো 'চশমা' বা ভাইজর, যাতে বোঝা যায় সে কোনদিকে তাকিয়ে আছে
+              var visor = MeshInstance3D.new()
+              visor.mesh = BoxMesh.new(); visor.mesh.size = Vector3(0.6, 0.2, 0.4)
+              visor.position = Vector3(0, 0.5, -0.4)
+              var v_mat = StandardMaterial3D.new(); v_mat.albedo_color = Color(0,0,0)
+              visor.material_override = v_mat
+              mesh.add_child(visor)
+
+              # থার্ড পার্সন ক্যামেরা সেটআপ (SpringArm ব্যবহার করা হয়েছে যাতে দেয়ালের সাথে ক্যামেরা বাড়ি না খায়)
+              var pivot = Node3D.new()
+              add_child(pivot)
+              var spring = SpringArm3D.new()
+              spring.spring_length = 5.5
+              spring.position = Vector3(0, 1.5, 0)
+              spring.rotation_degrees = Vector3(-15, 0, 0)
+              pivot.add_child(spring)
+              var cam = Camera3D.new()
+              cam.current = true
+              spring.add_child(cam)
+
+          func _physics_process(delta):
+              if not is_on_floor():
+                  velocity.y -= gravity * delta
+
+              if do_jump and is_on_floor():
+                  velocity.y = jump_velocity
+                  do_jump = false
+
+              var direction = (transform.basis * Vector3(move_dir.x, 0, move_dir.y)).normalized()
+              if direction:
+                  velocity.x = direction.x * speed
+                  velocity.z = direction.z * speed
+                  mesh.rotation.y = lerp_angle(mesh.rotation.y, atan2(direction.x, direction.z), delta * 12.0)
+              else:
+                  velocity.x = move_toward(velocity.x, 0, speed)
+                  velocity.z = move_toward(velocity.z, 0, speed)
+
+              move_and_slide()
+          EOF
+
+          # 5. iOS Export Presets configuration
+          cat << 'EOF' > export_presets.cfg
+          [preset.0]
+          name="iOS"
+          platform="iOS"
+          runnable=true
+          export_path="./ios_build/AI_AAA_Game.xcodeproj"
+
+          [preset.0.options]
+          application/name="AI AAA Game"
+          application/bundle_identifier="com.ai.aaagame"
+          application/signature=""
+          architectures/arm64=true
+          EOF
+
+      - name: Headless Asset Bake
+        run: |
+          cd game_project
+          # গডট ইঞ্জিনকে একবার হেডলেস মোডে ওপেন করে ক্লোজ করা হচ্ছে, যাতে সে থ্রিডি শ্যাডার ও ইমপোর্ট ফাইল ক্যাশ করে নেয়
+          /Applications/Godot.app/Contents/MacOS/Godot --headless --editor --quit
+
+      - name: Export to Xcode Project
+        run: |
+          cd game_project
+          mkdir -p ios_build
+          /Applications/Godot.app/Contents/MacOS/Godot --headless --export-release "iOS" ./ios_build/AI_AAA_Game.xcodeproj
+
+      - name: Compile Unsigned IPA via Xcodebuild
+        run: |
+          cd game_project/ios_build
+          
+          # অ্যাপল ডেভেলপার সার্টিফিকেট বাইপাস করার জাদুকরী কমান্ড
+          xcodebuild -project AI_AAA_Game.xcodeproj \
+            -scheme AI_AAA_Game \
+            -configuration Release \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR=./build_output \
+            build
+
+          # .app বান্ডিলটিকে ম্যানুয়ালি আনসাইনড .ipa ফাইলে রূপান্তর
+          mkdir -p Payload
+          cp -r build_output/AI_AAA_Game.app Payload/
+          zip -r AI_AAA_Game_Unsigned.ipa Payload
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI_AAA_Game_iOS_Unsigned
+          path: game_project/ios_build/AI_AAA_Game_Unsigned.ipa
