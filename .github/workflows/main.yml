@@ -8,9 +8,6 @@ on:
 jobs:
   build-ios-unsigned:
     runs-on: macos-14
-    # সিকিউরিটি নিশ্চিত করতে এখানে এনভায়রনমেন্ট ভেরিয়েবল ব্যবহার করুন
-    env:
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
     steps:
       - name: Checkout Repository
@@ -18,32 +15,44 @@ jobs:
 
       - name: Install Godot 4.3 & iOS Export Templates
         run: |
-          echo "=== Godot Engine এবং Templates সেটআপ হচ্ছে ==="
+          echo "=== Godot Engine ডাউনলোড হচ্ছে ==="
           curl -L -o godot.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_macos.universal.zip
-          unzip -q godot.zip
+          unzip godot.zip
           sudo mv Godot.app /Applications/
-          
-          curl -L -o templates.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          unzip -q templates.zip
-          mkdir -p ~/Library/Application\ Support/Godot/export_templates/4.3.stable
-          mv templates/* ~/Library/Application\ Support/Godot/export_templates/4.3.stable/
 
-      - name: Generate Project Files
+          echo "=== iOS Export Templates ডাউনলোড হচ্ছে ==="
+          curl -L -o templates.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+
+          # FIX BUG 8 — use cp -r instead of mv glob, which fails on macOS zsh
+          unzip templates.zip
+          mkdir -p ~/Library/Application\ Support/Godot/export_templates/4.3.stable
+          cp -r templates/. ~/Library/Application\ Support/Godot/export_templates/4.3.stable/
+
+      - name: Procedurally Generate 3D Game Project
         run: |
           mkdir -p game_project
           cd game_project
 
-          # 1. project.godot তৈরি
+          # 1. Project Configuration File
           cat << 'EOF' > project.godot
+          ; Engine configuration file.
           config_version=5
+
           [application]
           config/name="AI_AAA_Game"
           run/main_scene="res://main.tscn"
+          config/features=PackedStringArray("4.3", "Mobile")
+
+          [display]
+          window/stretch/mode="canvas_items"
+          window/stretch/aspect="expand"
+          window/handheld/orientation=1
+
           [rendering]
           renderer/rendering_method="mobile"
           EOF
 
-          # 2. main.tscn তৈরি (আপনার মূল কোড অনুযায়ী)
+          # 2. Main Scene
           cat << 'EOF' > main.tscn
           [gd_scene load_steps=2 format=3]
           [ext_resource type="Script" path="res://main.gd" id="1_main"]
@@ -51,35 +60,218 @@ jobs:
           script = ExtResource("1_main")
           EOF
 
-          # 3. ডাইনামিকালি এক্সপোর্ট কনফিগারেশন তৈরি
-          cat << EOF > export_presets.cfg
+          # 3. Main Master Script
+          cat << 'EOF' > main.gd
+          extends Node
+
+          func _ready():
+              var env = Environment.new()
+              env.background_mode = Environment.BG_COLOR
+              env.background_color = Color(0.15, 0.45, 0.75)
+              var world_env = WorldEnvironment.new()
+              world_env.environment = env
+              add_child(world_env)
+
+              var sun = DirectionalLight3D.new()
+              sun.rotation_degrees = Vector3(-45, 45, 0)
+              sun.shadow_enabled = true
+              add_child(sun)
+
+              var ground = CSGBox3D.new()
+              ground.size = Vector3(60, 1, 60)
+              ground.position = Vector3(0, -0.5, 0)
+              ground.use_collision = true
+              var ground_mat = StandardMaterial3D.new()
+              ground_mat.albedo_color = Color(0.2, 0.5, 0.2)
+              ground.material = ground_mat
+              add_child(ground)
+
+              for i in range(8):
+                  var pillar = CSGBox3D.new()
+                  pillar.size = Vector3(2, 6, 2)
+                  pillar.position = Vector3(randf_range(-20, 20), 3, randf_range(-20, 20))
+                  pillar.use_collision = true
+                  var p_mat = StandardMaterial3D.new()
+                  p_mat.albedo_color = Color(0.8, 0.2, 0.2)
+                  pillar.material = p_mat
+                  add_child(pillar)
+
+              var player = load("res://player.gd").new()
+              player.position = Vector3(0, 2, 0)
+              add_child(player)
+
+              setup_mobile_controls(player)
+
+          func setup_mobile_controls(player_ref):
+              var ui = CanvasLayer.new()
+              add_child(ui)
+
+              var dpad = Control.new()
+              dpad.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+              dpad.position = Vector2(40, -260)
+              ui.add_child(dpad)
+
+              var btn_fwd = make_btn("▲", Vector2(80, 0), player_ref, "fwd")
+              var btn_bck = make_btn("▼", Vector2(80, 160), player_ref, "bck")
+              var btn_lft = make_btn("◄", Vector2(0, 80), player_ref, "lft")
+              var btn_rgt = make_btn("►", Vector2(160, 80), player_ref, "rgt")
+              dpad.add_child(btn_fwd); dpad.add_child(btn_bck); dpad.add_child(btn_lft); dpad.add_child(btn_rgt)
+
+              var jump_box = Control.new()
+              jump_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+              ui.add_child(jump_box)
+
+              var btn_jmp = Button.new()
+              btn_jmp.text = "JUMP"
+              btn_jmp.position = Vector2(-180, -180)
+              btn_jmp.size = Vector2(120, 120)
+              btn_jmp.button_down.connect(func(): player_ref.do_jump = true)
+              jump_box.add_child(btn_jmp)
+
+          func make_btn(txt, pos, pref, action) -> Button:
+              var b = Button.new()
+              b.text = txt
+              b.position = pos
+              b.size = Vector2(75, 75)
+              if action == "fwd":
+                  b.button_down.connect(func(): pref.move_dir.y = -1); b.button_up.connect(func(): pref.move_dir.y = 0)
+              elif action == "bck":
+                  b.button_down.connect(func(): pref.move_dir.y = 1); b.button_up.connect(func(): pref.move_dir.y = 0)
+              elif action == "lft":
+                  b.button_down.connect(func(): pref.move_dir.x = -1); b.button_up.connect(func(): pref.move_dir.x = 0)
+              elif action == "rgt":
+                  b.button_down.connect(func(): pref.move_dir.x = 1); b.button_up.connect(func(): pref.move_dir.x = 0)
+              return b
+          EOF
+
+          # 4. Player Physics Script
+          # FIX BUG 9  — use _ready() so physics server has fully registered the node
+          # FIX BUG 10 — call make_current() after cam is in the tree
+          cat << 'EOF' > player.gd
+          extends CharacterBody3D
+
+          var speed = 7.5
+          var jump_velocity = 9.0
+          var gravity = 22.0
+
+          var mesh: MeshInstance3D
+          var move_dir := Vector2.ZERO
+          var do_jump := false
+
+          func _ready():
+              var col = CollisionShape3D.new()
+              col.shape = CapsuleShape3D.new()
+              add_child(col)
+
+              mesh = MeshInstance3D.new()
+              mesh.mesh = CapsuleMesh.new()
+              var mat = StandardMaterial3D.new()
+              mat.albedo_color = Color(1.0, 0.5, 0.0)
+              mesh.material_override = mat
+              add_child(mesh)
+
+              var visor = MeshInstance3D.new()
+              var visor_mesh = BoxMesh.new()
+              visor_mesh.size = Vector3(0.6, 0.2, 0.4)
+              visor.mesh = visor_mesh
+              visor.position = Vector3(0, 0.5, -0.4)
+              var v_mat = StandardMaterial3D.new()
+              v_mat.albedo_color = Color(0, 0, 0)
+              visor.material_override = v_mat
+              mesh.add_child(visor)
+
+              var pivot = Node3D.new()
+              add_child(pivot)
+              var spring = SpringArm3D.new()
+              spring.spring_length = 5.5
+              spring.position = Vector3(0, 1.5, 0)
+              spring.rotation_degrees = Vector3(-15, 0, 0)
+              pivot.add_child(spring)
+              var cam = Camera3D.new()
+              spring.add_child(cam)
+              cam.make_current()
+
+          func _physics_process(delta):
+              if not is_on_floor():
+                  velocity.y -= gravity * delta
+
+              if do_jump and is_on_floor():
+                  velocity.y = jump_velocity
+                  do_jump = false
+
+              var direction = (transform.basis * Vector3(move_dir.x, 0, move_dir.y)).normalized()
+              if direction:
+                  velocity.x = direction.x * speed
+                  velocity.z = direction.z * speed
+                  mesh.rotation.y = lerp_angle(mesh.rotation.y, atan2(direction.x, direction.z), delta * 12.0)
+              else:
+                  velocity.x = move_toward(velocity.x, 0, speed)
+                  velocity.z = move_toward(velocity.z, 0, speed)
+
+              move_and_slide()
+          EOF
+
+          # 5. iOS Export Presets configuration
+          # FIX BUG 5 — codesign/identity must be "" so Godot doesn't bake
+          #             "Apple Development" into the Xcode project build settings,
+          #             which would fight against CODE_SIGN_IDENTITY="" in xcodebuild.
+          # FIX BUG 6 — all team_id fields must be "" for an unsigned CI build.
+          #             Duplicate conflicting keys (codesign/ vs codesigning/ vs
+          #             app_store/) are removed; only the canonical key is kept.
+          cat << 'EOF' > export_presets.cfg
           [preset.0]
           name="iOS"
           platform="iOS"
           runnable=true
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
           export_path="./ios_build/AI_AAA_Game.xcodeproj"
 
           [preset.0.options]
-          application/team_id="${{ env.APPLE_TEAM_ID }}"
-          codesign/team_id="${{ env.APPLE_TEAM_ID }}"
-          app_store/team_id="${{ env.APPLE_TEAM_ID }}"
+          application/name="AI_AAA_Game"
+          application/bundle_identifier="com.ai.aaagame"
+          application/signature=""
+          application/team_id=""
+          codesign/team_id=""
+          codesign/identity=""
+          codesign/provisioning_profile=""
           architectures/arm64=true
           EOF
+
+      # FIX BUG 7 — add explicit --path ./ so Godot always finds project.godot
+      #             even if the working-directory hint is off on a given runner image.
+      - name: Headless Asset Bake
+        run: |
+          cd game_project
+          /Applications/Godot.app/Contents/MacOS/Godot --headless --path ./ --editor --quit || true
 
       - name: Export to Xcode Project
         run: |
           cd game_project
           mkdir -p ios_build
-          /Applications/Godot.app/Contents/MacOS/Godot --headless --export-release "iOS" ./ios_build/AI_AAA_Game.xcodeproj
+          /Applications/Godot.app/Contents/MacOS/Godot --headless --path ./ --export-release "iOS" ./ios_build/AI_AAA_Game.xcodeproj
 
-      - name: Compile Unsigned IPA
+      # FIX BUG 1 — add -sdk iphoneos          (was missing; built for macOS without it)
+      # FIX BUG 2 — add CODE_SIGN_IDENTITY=""   (was missing; xcodebuild still resolved cert)
+      # FIX BUG 3 — add -destination            (was missing; scheme lookup failed without it)
+      # FIX BUG 4 — add PROVISIONING_PROFILE_SPECIFIER=""  (was missing; xcode aborted on "no profile")
+      - name: Compile Unsigned IPA via Xcodebuild
         run: |
           cd game_project/ios_build
-          xcodebuild -project AI_AAA_Game.xcodeproj \
+
+          xcodebuild \
+            -project AI_AAA_Game.xcodeproj \
             -scheme AI_AAA_Game \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -configuration Release \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
             CONFIGURATION_BUILD_DIR=./build_output \
             build
 
@@ -87,7 +279,7 @@ jobs:
           cp -r build_output/AI_AAA_Game.app Payload/
           zip -r AI_AAA_Game_Unsigned.ipa Payload
 
-      - name: Upload Artifact
+      - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AI_AAA_Game_iOS_Unsigned
