@@ -38,7 +38,7 @@ jobs:
           config_version=5
 
           [application]
-          config/name="AI_AAA_ThirdPerson"
+          config/name="AI_AAA_Game"
           run/main_scene="res://main.tscn"
           config/features=PackedStringArray("4.3", "Mobile")
 
@@ -205,7 +205,7 @@ jobs:
               move_and_slide()
           EOF
 
-          # 5. iOS Export Presets configuration (এখানেই সব ফিক্স করা হয়েছে)
+          # 5. iOS Export Presets configuration (The ULTIMATE Bulletproof Block)
           cat << 'EOF' > export_presets.cfg
           [preset.0]
           name="iOS"
@@ -219,10 +219,15 @@ jobs:
           export_path="./ios_build/AI_AAA_Game.xcodeproj"
 
           [preset.0.options]
-          application/name="AI AAA Game"
+          application/name="AI_AAA_Game"
           application/bundle_identifier="com.ai.aaagame"
           application/signature=""
           application/team_id="A1B2C3D4E5"
+          codesign/team_id="A1B2C3D4E5"
+          codesign/identity="Apple Development"
+          codesign/provisioning_profile=""
+          codesigning/team_id="A1B2C3D4E5"
+          app_store/team_id="A1B2C3D4E5"
           architectures/arm64=true
           EOF
 
