@@ -3,11 +3,11 @@ name: Build Unsigned iOS AAA 3D Game (Godot 4.3)
 on:
   push:
     branches: [ "main" ]
-  workflow_dispatch: # গিটহাবের 'Run workflow' বাটনে ক্লিক করেও চালানো যাবে
+  workflow_dispatch:
 
 jobs:
   build-ios-unsigned:
-    runs-on: macos-14 # Apple Silicon (M1/M2/M3) রানার, অনেক ফাস্ট!
+    runs-on: macos-14
 
     steps:
       - name: Checkout Repository
@@ -24,7 +24,6 @@ jobs:
           curl -L -o templates.zip https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
           unzip templates.zip
           
-          # Godot এর নির্দিষ্ট ফোল্ডারে টেমপ্লেট বসানো
           mkdir -p ~/Library/Application\ Support/Godot/export_templates/4.3.stable
           mv templates/* ~/Library/Application\ Support/Godot/export_templates/4.3.stable/
 
@@ -52,7 +51,7 @@ jobs:
           renderer/rendering_method="mobile"
           EOF
 
-          # 2. Main Scene (XML-like Godot structure)
+          # 2. Main Scene
           cat << 'EOF' > main.tscn
           [gd_scene load_steps=2 format=3]
           [ext_resource type="Script" path="res://main.gd" id="1_main"]
@@ -60,15 +59,14 @@ jobs:
           script = ExtResource("1_main")
           EOF
 
-          # 3. Main Master Script (Dynamic World Generator)
+          # 3. Main Master Script
           cat << 'EOF' > main.gd
           extends Node
 
           func _ready():
-              # ক. আকাশ ও আলো তৈরি
               var env = Environment.new()
               env.background_mode = Environment.BG_COLOR
-              env.background_color = Color(0.15, 0.45, 0.75) # সুন্দর নীল আকাশ
+              env.background_color = Color(0.15, 0.45, 0.75)
               var world_env = WorldEnvironment.new()
               world_env.environment = env
               add_child(world_env)
@@ -78,7 +76,6 @@ jobs:
               sun.shadow_enabled = true
               add_child(sun)
 
-              # খ. খেলার মাঠ (সবুজ রঙের গ্রাউন্ড)
               var ground = CSGBox3D.new()
               ground.size = Vector3(60, 1, 60)
               ground.position = Vector3(0, -0.5, 0)
@@ -88,7 +85,6 @@ jobs:
               ground.material = ground_mat
               add_child(ground)
 
-              # গ. কিছু থ্রিডি অবস্টাকল (লাল পিলার)
               for i in range(8):
                   var pillar = CSGBox3D.new()
                   pillar.size = Vector3(2, 6, 2)
@@ -99,19 +95,16 @@ jobs:
                   pillar.material = p_mat
                   add_child(pillar)
 
-              # ঘ. আমাদের প্লেয়ার ক্যারেক্টারকে স্পন করানো
               var player = load("res://player.gd").new()
               player.position = Vector3(0, 2, 0)
               add_child(player)
 
-              # ঙ. মোবাইলের স্ক্রিনের জন্য টাচ কন্ট্রোল UI তৈরি
               setup_mobile_controls(player)
 
           func setup_mobile_controls(player_ref):
               var ui = CanvasLayer.new()
               add_child(ui)
 
-              # বাম পাশের D-Pad (মুভমেন্ট)
               var dpad = Control.new()
               dpad.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
               dpad.position = Vector2(40, -260)
@@ -123,7 +116,6 @@ jobs:
               var btn_rgt = make_btn("►", Vector2(160, 80), player_ref, "rgt")
               dpad.add_child(btn_fwd); dpad.add_child(btn_bck); dpad.add_child(btn_lft); dpad.add_child(btn_rgt)
 
-              # ডান পাশের Jump বাটন
               var jump_box = Control.new()
               jump_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
               ui.add_child(jump_box)
@@ -151,7 +143,7 @@ jobs:
               return b
           EOF
 
-          # 4. Player Physics & 3D Camera Script
+          # 4. Player Physics Script
           cat << 'EOF' > player.gd
           extends CharacterBody3D
 
@@ -171,11 +163,10 @@ jobs:
               mesh = MeshInstance3D.new()
               mesh.mesh = CapsuleMesh.new()
               var mat = StandardMaterial3D.new()
-              mat.albedo_color = Color(1.0, 0.5, 0.0) # কমলা রঙের প্লেয়ার
+              mat.albedo_color = Color(1.0, 0.5, 0.0)
               mesh.material_override = mat
               add_child(mesh)
 
-              # প্লেয়ারের সামনে একটি কালো 'চশমা' বা ভাইজর, যাতে বোঝা যায় সে কোনদিকে তাকিয়ে আছে
               var visor = MeshInstance3D.new()
               visor.mesh = BoxMesh.new(); visor.mesh.size = Vector3(0.6, 0.2, 0.4)
               visor.position = Vector3(0, 0.5, -0.4)
@@ -183,7 +174,6 @@ jobs:
               visor.material_override = v_mat
               mesh.add_child(visor)
 
-              # থার্ড পার্সন ক্যামেরা সেটআপ (SpringArm ব্যবহার করা হয়েছে যাতে দেয়ালের সাথে ক্যামেরা বাড়ি না খায়)
               var pivot = Node3D.new()
               add_child(pivot)
               var spring = SpringArm3D.new()
@@ -215,25 +205,30 @@ jobs:
               move_and_slide()
           EOF
 
-          # 5. iOS Export Presets configuration
+          # 5. iOS Export Presets configuration (এখানেই সব ফিক্স করা হয়েছে)
           cat << 'EOF' > export_presets.cfg
           [preset.0]
           name="iOS"
           platform="iOS"
           runnable=true
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
           export_path="./ios_build/AI_AAA_Game.xcodeproj"
 
           [preset.0.options]
           application/name="AI AAA Game"
           application/bundle_identifier="com.ai.aaagame"
           application/signature=""
+          application/team_id="A1B2C3D4E5"
           architectures/arm64=true
           EOF
 
       - name: Headless Asset Bake
         run: |
           cd game_project
-          # গডট ইঞ্জিনকে একবার হেডলেস মোডে ওপেন করে ক্লোজ করা হচ্ছে, যাতে সে থ্রিডি শ্যাডার ও ইমপোর্ট ফাইল ক্যাশ করে নেয়
           /Applications/Godot.app/Contents/MacOS/Godot --headless --editor --quit
 
       - name: Export to Xcode Project
@@ -246,7 +241,6 @@ jobs:
         run: |
           cd game_project/ios_build
           
-          # অ্যাপল ডেভেলপার সার্টিফিকেট বাইপাস করার জাদুকরী কমান্ড
           xcodebuild -project AI_AAA_Game.xcodeproj \
             -scheme AI_AAA_Game \
             -configuration Release \
@@ -255,7 +249,6 @@ jobs:
             CONFIGURATION_BUILD_DIR=./build_output \
             build
 
-          # .app বান্ডিলটিকে ম্যানুয়ালি আনসাইনড .ipa ফাইলে রূপান্তর
           mkdir -p Payload
           cp -r build_output/AI_AAA_Game.app Payload/
           zip -r AI_AAA_Game_Unsigned.ipa Payload
